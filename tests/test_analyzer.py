@@ -141,9 +141,34 @@ def test_undecodable_bytes_without_a_declaration_still_ch000(tmp_path: Path) -> 
 
     report = CodeAnalyzer(AnalyzerConfig(workers=1)).scan(path)
 
-    assert len(report.findings) == 1
-    assert report.findings[0].rule_id == "CH000"
-    assert "Could not read source" in report.findings[0].message
+    (finding,) = report.findings
+    assert finding.rule_id == "CH000"
+    assert finding.severity is Severity.HIGH
+    assert finding.path == path.name
+    assert finding.message.startswith("Could not read source:")
+
+
+def test_permission_denied_reports_only_the_unreadable_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    blocked = write_source(tmp_path, "x = 1", "blocked.py").resolve()
+    write_source(tmp_path, "y = 2", "readable.py")
+    read_bytes = Path.read_bytes
+
+    def read_unless_blocked(path: Path) -> bytes:
+        if path == blocked:
+            raise PermissionError
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", read_unless_blocked)
+    report = CodeAnalyzer(AnalyzerConfig(workers=1)).scan(tmp_path)
+
+    assert [file.path for file in report.files] == ["blocked.py", "readable.py"]
+    (finding,) = report.findings
+    assert finding.rule_id == "CH000"
+    assert finding.severity is Severity.HIGH
+    assert finding.path == blocked.name
+    assert finding.message.startswith("Could not read source:")
 
 
 def test_bytes_that_contradict_a_valid_declaration_are_ch000(tmp_path: Path) -> None:
